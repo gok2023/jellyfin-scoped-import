@@ -17,12 +17,12 @@ internal static class WindowsFolderDialog
     private const int WtsActive = 0;
     private static readonly Guid FileOpenDialog = new("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7");
 
-    internal static string? Show(string start, CancellationToken token)
+    internal static string[]? Show(string start, CancellationToken token)
     {
         if (!CanOpenDesktop()) throw new InvalidOperationException();
         IFileDialog? dialog = null;
         IShellItem? initial = null;
-        IShellItem? selected = null;
+        IShellItemArray? selected = null;
         nuint timer = 0;
         TimerCallback? callback = null;
         try
@@ -31,7 +31,7 @@ internal static class WindowsFolderDialog
             var iid = typeof(IShellItem).GUID;
             Marshal.ThrowExceptionForHR(SHCreateItemFromParsingName(start, 0, ref iid, out initial));
             dialog.GetOptions(out var options);
-            dialog.SetOptions(options | PickFolders | ForceFileSystem | NoChangeDirectory | PathMustExist | DontAddToRecent);
+            dialog.SetOptions(options | 0x200 | PickFolders | ForceFileSystem | NoChangeDirectory | PathMustExist | DontAddToRecent);
             dialog.SetTitle("选择影视文件夹");
             dialog.SetFolder(initial);
             token.ThrowIfCancellationRequested();
@@ -55,10 +55,19 @@ internal static class WindowsFolderDialog
             var hr = dialog.Show(0);
             if (hr == Cancelled) return null;
             Marshal.ThrowExceptionForHR(hr);
-            dialog.GetResult(out selected);
-            selected.GetDisplayName(0x80058000, out var path); // SIGDN_FILESYSPATH
-            try { return Marshal.PtrToStringUni(path) ?? throw new InvalidOperationException(); }
-            finally { Marshal.FreeCoTaskMem(path); }
+            dialog.GetResults(out selected);
+            selected.GetCount(out var count);
+            var paths = new List<string>();
+            for (uint i = 0; i < count; i++)
+            {
+                selected.GetItemAt(i, out var item);
+                try {
+                    item.GetDisplayName(0x80058000, out var path);
+                    try { paths.Add(Marshal.PtrToStringUni(path) ?? throw new InvalidOperationException()); }
+                    finally { Marshal.FreeCoTaskMem(path); }
+                } finally { Marshal.ReleaseComObject(item); }
+            }
+            return paths.ToArray();
         }
         finally
         {
@@ -96,7 +105,7 @@ internal static class WindowsFolderDialog
     }
 
     // IFileDialog vtable in SDK order. Unused slots are present for ABI alignment.
-    [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [ComImport, Guid("d57c7288-d4ad-4768-be02-9d969532d960"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IFileDialog
     {
         [PreserveSig] int Show(nint owner);
@@ -120,6 +129,11 @@ internal static class WindowsFolderDialog
         void AddPlace();
         void SetDefaultExtension();
         void Close(int hr);
+        void SetClientGuid();
+        void ClearClientData();
+        void SetFilter();
+        void GetResults(out IShellItemArray items);
+        void GetSelectedItems();
     }
 
     [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -128,6 +142,17 @@ internal static class WindowsFolderDialog
         void BindToHandler();
         void GetParent();
         void GetDisplayName(uint kind, out nint value);
+    }
+
+    [ComImport, Guid("b63ea76d-1f85-456f-a19c-48159efa858b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItemArray
+    {
+        void BindToHandler();
+        void GetPropertyStore();
+        void GetPropertyDescriptionList();
+        void GetAttributes();
+        void GetCount(out uint count);
+        void GetItemAt(uint index, out IShellItem item);
     }
 
     private delegate void TimerCallback(nint window, uint message, nuint timer, uint time);

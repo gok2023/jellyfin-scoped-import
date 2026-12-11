@@ -2,6 +2,12 @@
 
 更新：2026-11-21。源码版本 **0.2.0.3**；Windows x64 保留原版 Jellyfin **10.11.11 / ABI 10.11.11.0** 构建，新增 **12.4 / ABI 12.4.0.0** 构建。稳定插件 GUID：347d2c09-78a1-4697-9c3d-e23566122144。正式发布标记为 v0.2.0.3；12.4 生产插件已按用户授权安装，用户已确认实际使用通过。
 
+## 2026-12-11 多选队列修订
+
+发布标记 `v0.2.0.3-jf12-batch1`，程序集 0.2.0.3 / ABI 12.4.0.0。两个页面增加可删除目录的多选列表及内存顺序队列；Windows IFileOpenDialog 使用 ALLOWMULTISELECT / GetResults，并逐路径复用原目录校验。调度只在原状态 API 返回 Completed/Rejected/Partial 后前进；Finishing 和不明网络状态不前进。Importer 和仓储保护未修改。
+
+用户确认功能实现并授权清理、发布及 Lllllvlv 同步。生产 DLL 与候选 `build-jf12-3abc38578fb94542a91a43bc363c09fd` SHA-256 一致：`9f52d7ccbbedbf73301765524981ec334c8152cec6d484ccdb1d257b7496241c`。编译零警告零错误，ArtifactCheck、持久化保护、登录/配置检查及两个页面的顺序/失败继续检查通过。没有重新执行真实媒体入库或全库扫描。队列刷新丢失和网络异常暂停的边界见 README。
+
 ## Jellyfin 12.4 兼容构建（2026-11-21）
 
 以 `5b667b8` 的 0.2.0.3 定制源码为基础，新增独立的 **12.4 / ABI 12.4.0.0 / .NET 10** 构建；插件版本、GUID、嵌入页面及原中文操作界面保留。10.11.11 默认构建和已验证旧安装包继续保留。本轮已获授权维护 main 并发布 v0.2.0.3；10.11 与 12.4 包独立标记。
@@ -64,3 +70,7 @@ pwsh -NoProfile -File scripts/build-jf12.ps1
 artifacts 与 .local 不提交。已清理 17 个旧 build-* 和 15 个合成 import-fixtures-*（含最终回归产生的 fixture），保留最终构建、全部正式测试、依赖、许可及维护文件；删除前核实 artifacts 范围，联接仅移除节点且不跟随，未删除 tests 或依赖；不触碰生产文件、个人备份或用途未确认的 .local 历史材料。Git 正常提交/推送，不改历史、不强推、不改旧 Release。历史工程/发布细节保存在 Git 历史，不再堆入当前状态文档。
 
 许可证为 GPL-3.0-only；第三方声明与历史来源不确定性见 [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md)。安装与升级见 [README](../README.md)，长期规则见 [AGENTS](../AGENTS.md)，测试操作见 [tests/README](../tests/README.md)。
+
+## 2026-11-23 目录维护
+
+源码、Git、锁定 SDK/引用、既有构建脚本均保留原项目路径。只清理可重建 bin/obj，当前已验收生产构建逐文件校验保存至 artifacts/current-jf12；新建 build-local.ps1 仅做离线编译检查，不发布或启动宿主。生产插件和真实媒体不变。历史迁移工具归入 update_tool/legacy，历史数据库/证据迁入 备份/历史数据；全局目录规则见 D:\TOOL\jellyfin\目录管理.md。真实功能验收沿用用户已确认结论，本轮不重复入库。

@@ -2,9 +2,15 @@
 
 把指定路径下缺失的电影或剧集追加到已有 Jellyfin 媒体库，适合新增少量媒体时由管理员手动入库。插件在 Jellyfin 内运行，无需 Python 常驻助手。
 
-当前源码版本 **0.2.0.3**，面向 **Windows x64 + 原版 Jellyfin 10.11.11（ABI 10.11.11.0）与 12.4（ABI 12.4.0.0）的独立构建**。这是第三方插件。0.2.0.3 提供本地安装包，本轮发布 v0.2.0.3，旧版 Release 继续保留。
+当前源码版本 **0.2.0.3**，面向 **Windows x64 + 原版 Jellyfin 10.11.11（ABI 10.11.11.0）与 12.4（ABI 12.4.0.0）的独立构建**。这是第三方插件。0.2.0.3 提供本地安装包，12.4 多选队列修订发布标记为 **v0.2.0.3-jf12-batch1**，程序集保持 0.2.0.3；旧版 Release 和 10.11 构建继续保留。
 
 12.4 使用 `scripts/bootstrap-jf12.ps1` 准备锁定引用和 SDK，再执行 `scripts/build-jf12.ps1`，得到 `ScopedImport-0.2.0.3-jf12.4.zip`。旧版继续使用原 `bootstrap.ps1` / `build.ps1`。同为 0.2.0.3 的 DLL 不可跨 ABI 混用。12.4 已通过编译、安全离线检查和生产 Active/Ready 验证，真实媒体入库与刮削已获用户实际使用验收；具体证据及限制见 [当前技术状态](docs/PROJECT.md#jellyfin-124-兼容构建2026-11-21)。
+
+## 文件夹多选与顺序入库
+
+在任一操作页面打开文件夹选择窗口，使用 Ctrl / Shift 选择多个目录；确认后可在列表删除误选项，再开始入库。每个目录独立调用原单项 API，当前操作真正结束后才提交下一项；单项失败或部分完成不阻断后续任务。页面显示进度、逐项状态和详细结果，原单目录与手动路径操作保留。
+
+队列保存在当前页面内存中，请保持页面打开；关闭或刷新页面会丢失尚未提交的队列，已提交任务仍由服务器执行。网络异常或提交结果不明时队列暂停，不自动重试。没有增加批量扫描、后台持久化或新的媒体处理逻辑。12.4 修订已由用户确认功能实现；10.11 历史发行包不包含本次多选功能。
 
 ## 主要功能与工作原理
 
@@ -31,7 +37,7 @@
 
 本地运行 `pwsh -NoProfile -File scripts/build.ps1` 后，安装包 `ScopedImport-0.2.0.3-jf10.11.11.zip` 和可直接复制的 `ScopedImport_0.2.0.3/` 位于对应的 `artifacts/build-*/` 目录。该目录同时包含记录 ZIP 摘要、版本与源码摘要的 `build-manifest.json`。
 
-已发布旧版可从 [v0.2.0.1 Release](https://github.com/gok2023/jellyfin-scoped-import/releases/tag/v0.2.0.1) 下载。
+从 [v0.2.0.3 Release](https://github.com/gok2023/jellyfin-scoped-import/releases/tag/v0.2.0.3) 选择与宿主 ABI 对应的安装包。
 
 GitHub 自动生成的 **Source code (zip)** / **Source code (tar.gz)** 是源码归档，不含可直接安装的插件 DLL。不要将它们解压到插件目录。
 

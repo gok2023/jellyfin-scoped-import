@@ -8,11 +8,11 @@ internal static class FolderPicker
     private static int active;
     private const StringComparison Comparison = StringComparison.OrdinalIgnoreCase;
 
-    internal sealed record Result(string Status, string? Path = null, string? Message = null);
+    internal sealed record Result(string Status, string? Path = null, string? Message = null, string[]? Paths = null);
 
     [SupportedOSPlatform("windows")]
     internal static Task<Result> Pick(string configuredRoot, string? preferred, CancellationToken disconnected,
-        Func<string, CancellationToken, string?> show)
+        Func<string, CancellationToken, string[]?> show)
     {
         if (Interlocked.CompareExchange(ref active, 1, 0) != 0)
             return Task.FromResult(new Result("Busy", Message: "已有 Windows 文件夹选择窗口，请先完成或取消。"));
@@ -34,7 +34,8 @@ internal static class FolderPicker
                     var start = TryPreferred(root, preferred, token);
                     var selected = show(start, token);
                     token.ThrowIfCancellationRequested();
-                    result = selected is null ? new("Cancelled") : new("Selected", ValidateSelection(root, selected, token));
+                    var paths = selected?.Select(path => ValidateSelection(root, path, token)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                    result = paths is null || paths.Length == 0 ? new("Cancelled") : new("Selected", paths[0], Paths: paths);
                 }
                 catch (OperationCanceledException)
                 {

@@ -55,7 +55,7 @@ public sealed class Controller(Importer importer, ILibraryManager library, IItem
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     internal async Task<IActionResult> PickFolderCore(FolderPickRequest request, CancellationToken cancellationToken,
-        Func<string, CancellationToken, string?> show)
+        Func<string, CancellationToken, string[]?> show)
     {
         var connection = HttpContext.Connection;
         var remote = connection.RemoteIpAddress;

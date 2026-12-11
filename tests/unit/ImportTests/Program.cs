@@ -76,7 +76,7 @@ await Test("native folder picker resolves configured locations, validates result
     var controller = new ScopedImport.Controller(null!, library, null!) { ControllerContext = new() { HttpContext = context } };
     async Task<FolderPicker.Result> Pick(FolderPickRequest request, Func<string, CancellationToken, string?> mock,
         CancellationToken token = default) =>
-        (FolderPicker.Result)((Microsoft.AspNetCore.Mvc.OkObjectResult)await controller.PickFolderCore(request, token, mock)).Value!;
+        (FolderPicker.Result)((Microsoft.AspNetCore.Mvc.OkObjectResult)await controller.PickFolderCore(request, token, (start, ct) => mock(start, ct) is { } path ? [path] : null)).Value!;
 
     Assert(await Pick(new(animeId, 0, show), (start, _) =>
     {
@@ -463,7 +463,7 @@ await Test("NFO junction path remains fatal", () =>
     Assert(process.ExitCode==0 && File.GetAttributes(link).HasFlag(FileAttributes.ReparsePoint),"fixture junction unavailable");
     if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
     var pick = FolderPicker.Pick(fixtureRoot, link, default, (start, _) =>
-        start == fixtureRoot ? link : throw new InvalidOperationException("junction was used as default")).GetAwaiter().GetResult();
+        start == fixtureRoot ? [link] : throw new InvalidOperationException("junction was used as default")).GetAwaiter().GetResult();
     Assert(pick is { Status: "Error", Message: var message } && message!.Contains("重解析点"), "picker rejects a junction");
     Throws<IOException>(()=>Importer.ReadNfo(Path.Combine(link,"movie.nfo"),new(Guid.NewGuid())));
     return Task.CompletedTask;
