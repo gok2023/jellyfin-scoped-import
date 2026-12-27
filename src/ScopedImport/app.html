@@ -1,10 +1,25 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Jellyfin 定向入库</title>
 <style>body{font:16px/1.65 system-ui;background:#111923;color:#e9eff8;max-width:860px;margin:40px auto;padding:0 22px}h1{font-size:30px;margin-bottom:0}.muted{color:#a8b9cc}section{background:#1d2938;border:1px solid #344456;border-radius:12px;padding:24px;margin:22px 0}label{display:block;margin:12px 0 4px}input:not([type=checkbox]){box-sizing:border-box;width:100%;background:#111923;color:inherit;border:1px solid #60758d;border-radius:6px;padding:12px;font:inherit}button{border:0;border-radius:6px;background:#6ed8d0;color:#082725;font:600 16px system-ui;padding:12px 22px;margin-top:16px;cursor:pointer}button:disabled{opacity:.45;cursor:default}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.8 system-ui}summary{cursor:pointer}.badge{color:#6ed8d0}a{color:#6ed8d0}</style>
-<button type="button" id="siSettingsOpen" style="float:right" aria-label="设置" title="设置">⚙</button><h1 title="ScopedImport 0.2.0.3">定向入库</h1>
-<p>选择新增影视目录，自动匹配媒体库并添加缺失条目。</p>
+<button type="button" id="siSettingsOpen" style="float:right" aria-label="设置" title="设置">⚙</button><h1 title="ScopedImport 0.2.0.4">定向入库</h1>
+<p>选择影视目录，自动匹配媒体库。定向入库只添加缺失条目。</p>
 <p id="localFileHelp" hidden>这是页面源文件，不能在这里登录。请打开 <a href="http://127.0.0.1:8096/ScopedImport/App">本机 Jellyfin 定向入库页面</a>，再输入管理员账号。无需修改浏览器安全设置。</p>
 <section><form id="login"><b>管理员登录</b><p class="muted" id="host"></p><label for="user">用户名</label><input id="user" autocomplete="username" required><label for="password">密码</label><input id="password" type="password" autocomplete="current-password" required><button id="loginButton">连接 Jellyfin</button></form><p id="connection" aria-live="polite">尚未连接</p></section>
-<section><form id="import"><label for="path">新增影视路径</label><div style="display:flex;align-items:center;gap:.5rem"><input id="path" placeholder="E:\Media\TV\ExampleShow" required><button type="button" id="siBrowseOpen" aria-label="浏览文件夹" title="浏览文件夹">📁</button></div><p id="siTarget" aria-live="polite"></p><p id="siPickFeedback" role="status"></p><label for="metadata">新条目的元数据</label><select id="metadata" style="padding:12px;width:100%;background:#111923;color:inherit"><option value="library">按 Jellyfin 媒体库设置获取</option><option value="local">只读取本地 NFO，不联网刮削</option></select><button id="submit" disabled>定向入库</button></form><button id="resume" hidden>重新查询上次操作</button><button type="button" id="forget" hidden>结束旧编号跟踪并检查就绪状态</button><pre id="result" aria-live="polite">等待提交。</pre><div id="movies"></div></section>
+<section><form id="import"><label for="path">影视路径</label><div style="display:flex;align-items:center;gap:.5rem"><input id="path" placeholder="E:\Media\TV\ExampleShow" required><button type="button" id="siBrowseOpen" aria-label="浏览文件夹" title="浏览文件夹">📁</button></div><p id="siTarget" aria-live="polite"></p><p id="siPickFeedback" role="status"></p><label for="metadata">新条目的元数据</label><select id="metadata" style="padding:12px;width:100%;background:#111923;color:inherit"><option value="library">按 Jellyfin 媒体库设置获取</option><option value="local">只读取本地 NFO，不联网刮削</option></select><button id="submit" disabled>定向入库</button></form>
+<div style="display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin:.75rem 0 1rem">
+<button id="siSeasonPreview" type="button" disabled class="raised" style="margin:0;padding:.65rem 1rem;cursor:pointer">单季重刮</button>
+<span style="font-size:.92em;opacity:.85">选择已入库的季目录，先核对范围，再重新获取文字和图片。</span>
+</div>
+<dialog id="siSeasonDialog" aria-labelledby="siSeasonHeading" style="max-width:min(90vw,34rem);width:100%;background:#202b35;color:#eef3f9;border:1px solid #64748b;border-radius:.6rem;box-sizing:border-box;padding:1.4rem">
+<h2 id="siSeasonHeading" style="margin-top:0">确认单季重刮</h2>
+<p id="siSeasonScope" style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6"></p>
+<p>按媒体库启用的来源联网重新获取本季和单集的全部文字元数据及图片，可能覆盖手动编辑的内容。锁定字段和未取得替代的内容会保留。</p>
+<p>不新增条目，不刷新整部剧或其他季，不改观看记录和媒体目录中的文件。</p>
+<div style="display:flex;gap:.6rem;justify-content:flex-end;flex-wrap:wrap">
+<button type="button" class="raised" id="siSeasonCancel" style="padding:.6rem 1rem" autofocus>取消</button>
+<button type="button" class="raised button-submit" id="siSeasonConfirm" style="padding:.6rem 1rem">确认重刮文字和图片</button>
+</div>
+</dialog>
+<button id="resume" hidden>重新查询上次操作</button><button type="button" id="forget" hidden>结束旧编号跟踪并检查就绪状态</button><pre id="result" aria-live="polite">等待提交。</pre><div id="movies"></div></section>
 <div id="siQueue"></div><details id="siDetails" hidden><summary>查看详情</summary><pre id="siLog" style="white-space:pre-wrap"></pre></details>
 <dialog id="siSettings" aria-label="定向入库设置" style="max-width:min(90vw,38rem);width:100%;background:#202b35;color:#eef3f9;border:1px solid #64748b;border-radius:.6rem;box-sizing:border-box">
 <label for="siDefaultPath">默认浏览目录</label><input id="siDefaultPath" placeholder="留空时从媒体库开始">
@@ -30,7 +45,7 @@ $('host').textContent='服务器：'+base.origin+base.pathname;
 function onAuthError(error){if(['Unauthorized','Forbidden'].includes(error.kind)){ready=false;token=null;$('login').hidden=false;$('connection').textContent=errorText(error);}}
 function api(route,method='GET',body){return new Promise((resolve,reject)=>{
  const request=new XMLHttpRequest();request.open(method,new URL(route,base).href,true);request.timeout=route==='ScopedImport/PickFolder'?0:20000;
- request.setRequestHeader('Content-Type','application/json');request.setRequestHeader('Authorization','MediaBrowser Client="ScopedImport", Device="Browser", DeviceId="scoped-import-browser", Version="0.2.0.3"'+(token?', Token="'+token.replace(/["\\]/g,'')+'"':''));
+ request.setRequestHeader('Content-Type','application/json');request.setRequestHeader('Authorization','MediaBrowser Client="ScopedImport", Device="Browser", DeviceId="scoped-import-browser", Version="0.2.0.4"'+(token?', Token="'+token.replace(/["\\]/g,'')+'"':''));
  request.onload=()=>{let data;try{data=JSON.parse(request.responseText);}catch{}
   if(request.status<200||request.status>=300){reject(httpFailure(request.status,data,route));return;}
   if(!data||typeof data!=='object'){reject(failure('InvalidResponse'));return;}resolve(data);
@@ -119,18 +134,25 @@ function attachBrowser(get, input, userIdentity) {
 const matchLibrary=attachBrowser(getElement,$('path'),()=>userId);
 
 const metadataLabels={LocalOnly:'仅本地处理，未调用远程提供器',FetchedFields:'已获取部分元数据；未执行完整刮削、远程图片或演员流程',NoMatch:'无匹配，等待手动识别',ProvidersUnavailable:'未启用或没有可用远程提供器，等待手动识别',ProviderFailed:'提供器失败，等待手动识别',ProviderTimeout:'提供器超时，等待手动识别',ExistingSkipped:'已有条目已跳过，元数据未经本次检查；不完整时请手动识别'};
-const providerLabels={Metadata:'返回元数据',NoMetadata:'无匹配',Error:'失败',Timeout:'超时'};
-function renderMovies(movies){
+const providerLabels={Metadata:'返回元数据',NoMetadata:'无匹配',Error:'失败',Timeout:'超时',Conflict:'编号或 ID 不匹配'};
+function detailLink(row,id,title){
+ const server=serverIdentity();
+ if(!server||typeof id!=='string'||!/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(id))return;
+ const link=document.createElement('a'),url=new URL('web/index.html',serverBase);
+ url.hash='/details?id='+encodeURIComponent(id.replace(/-/g,''))+'&serverId='+encodeURIComponent(server);
+ link.href=url.href;link.target='_self';link.rel='noopener noreferrer';link.textContent=title;row.appendChild(link);
+}
+function renderMovies(movies,seasons){
  const container=$('movies');container.replaceChildren();
  for(const movie of movies||[]){
   const row=document.createElement('p'),text=document.createElement('span');
   text.textContent=movie.Name+'：'+(movie.EntryState==='Created'?'条目已创建；':'')+(metadataLabels[movie.MetadataStatus]||movie.MetadataStatus)+'。ItemId：'+movie.ItemId+'。';row.appendChild(text);
-  if(/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(movie.ItemId)&&serverId){
-   const link=document.createElement('a');const url=new URL('web/index.html',base);
-   url.hash='/details?id='+encodeURIComponent(movie.ItemId.replace(/-/g,''))+'&serverId='+encodeURIComponent(serverId);
-   link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';link.textContent='打开该电影详情';row.appendChild(link);
-  }
-  const help=document.createElement('span');help.textContent=' '+movie.ManualIdentification+' 此链接只打开详情页；若需登录，请使用 Jellyfin Web 管理员账户，返回此处可再次打开。';row.appendChild(help);container.appendChild(row);
+  detailLink(row,movie.ItemId,'打开该电影详情');
+  const help=document.createElement('span');help.textContent=' '+movie.ManualIdentification+' 此链接只打开详情页，如需登录，请使用 Jellyfin Web 管理员账户。';row.appendChild(help);container.appendChild(row);
+ }
+ for(const season of seasons||[]){
+  const row=document.createElement('p');
+  detailLink(row,season.ItemId,'打开'+(season.Name||'该季')+'详情');container.appendChild(row);
  }
 }
 
@@ -142,6 +164,7 @@ function httpFailure(status,body,route){
  const confirmed=status===404&&id&&body&&body.Code==='ScopedImport.OperationNotFound'&&sameId(body.OperationId,id);
  const error=failure(confirmed?'OperationNotFound':status===401?'Unauthorized':status===403?'Forbidden':status===404?'EndpointNotFound':status>=500?'ServiceError':status===0?'Network':'HttpError',status);
  if(route==='ScopedImport/PickFolder')error.pickMessage=body?.Message;
+ if(route.startsWith('ScopedImport/Season/')&&[400,409,503].includes(status)&&typeof body?.Message==='string')error.seasonMessage=body.Message;
  return error;
 }
 function errorText(error){
@@ -172,8 +195,8 @@ function legacyNotice(){output.textContent='发现旧版未绑定服务器的操
 let selectedPaths=[], batch=[], batchIndex=-1, batchMetadata=true;
 const queueView=getElement('siQueue');
 function renderQueue(){
- queueView.replaceChildren();
- if(!batch.length&&!selectedPaths.length)return;
+ queueView.replaceChildren();controls();
+ if(!batch.length&&selectedPaths.length<=1)return;
  const heading=document.createElement('p');
  heading.textContent=batch.length?'批量进度：'+batch.filter(x=>x.done).length+'/'+batch.length+'；成功 '+batch.filter(x=>x.state==='成功').length+'；失败/部分完成 '+batch.filter(x=>x.done&&x.state!=='成功').length:'已选目录：'+selectedPaths.length;
  queueView.appendChild(heading);
@@ -188,12 +211,51 @@ function renderQueue(){
 async function nextBatch(){
  batchIndex++;
  if(batchIndex>=batch.length){busy=false;renderQueue();controls();return;}
- const item=batch[batchIndex];item.state='正在执行';busy=true;renderQueue();controls();
+ const item=batch[batchIndex];renderMovies([]);item.state='正在执行';busy=true;renderQueue();controls();
  try{const r=await api('ScopedImport/Import','POST',{Path:item.path,FetchMetadata:batchMetadata});operation=r.OperationId;saveTracking();poll();}
  catch(error){item.state='提交未确认，队列暂停';item.detail=errorText(error);renderQueue();output.textContent=item.detail;onAuthError(error);controls();}
 }
 getElement('path').addEventListener('input',()=>{if(!busy){selectedPaths=[];batch=[];renderQueue();}});
+const seasonButton=getElement('siSeasonPreview'),seasonDialog=getElement('siSeasonDialog');
+const seasonInput=getElement('path');
+let preview=null;
+function cancelSeason(){
+ preview=null;busy=false;
+ if(seasonDialog.open)seasonDialog.close();
+ output.textContent='已取消单季重刮，未修改条目。';controls();
+}
+getElement('siSeasonCancel').addEventListener('click',cancelSeason);
+seasonDialog.addEventListener('cancel',e=>{e.preventDefault();cancelSeason();});
+seasonButton.addEventListener('click',async()=>{
+ if(!ready||busy||operation||checking)return;
+ const path=seasonInput.value.trim();
+ if(!path||selectedPaths.length>1){output.textContent='请只选择一个已入库的季目录，例如“剧名\\Season 04”。';return;}
+ busy=true;controls();renderMovies([]);getElement('siDetails').hidden=true;
+ output.textContent='正在核对已入库的季和单集……';
+ try{
+  const p=await api('ScopedImport/Season/Preview','POST',{Path:path});
+  if(!p.PreviewId||!p.Path||!p.Series||!Number.isInteger(p.Number)||!(p.Episodes>0))throw failure('InvalidResponse');
+  getElement('siSeasonScope').textContent=[
+   p.Series+' · 第 '+p.Number+' 季（'+p.Episodes+' 集）',
+   '媒体库：'+p.Library+'　首选语言：'+(p.Language||'服务器默认')+(p.Country?' / '+p.Country:''),
+   p.Path,p.Locked?'跳过 '+p.Locked+' 个已锁定条目。':'',p.VirtualEpisodes?'跳过 '+p.VirtualEpisodes+' 个虚拟单集。':'',
+   '本次预览 5 分钟内有效。'
+  ].filter(Boolean).join('\n');
+  preview=p;seasonDialog.showModal();output.textContent='请确认重刮范围。';
+ }catch(error){preview=null;busy=false;onAuthError(error);output.textContent=error.seasonMessage||('预览失败，未提交重刮。'+errorText(error));controls();}
+});
+getElement('siSeasonConfirm').addEventListener('click',async()=>{
+ if(!preview||!busy||operation||!ready)return;
+ const id=preview.PreviewId;preview=null;seasonDialog.close();selectedPaths=[];batch=[];batchIndex=-1;renderQueue();
+ output.textContent='正在提交单季重刮……';
+ try{
+  const r=await api('ScopedImport/Season/Refresh','POST',{PreviewId:id});
+  if(!r.OperationId)throw failure('InvalidResponse');
+  operation=r.OperationId;saveTracking();output.textContent='重刮已排队，操作编号：'+operation;poll();
+ }catch(error){busy=!!operation;onAuthError(error);output.textContent=error.seasonMessage||('重刮提交未确认。'+errorText(error)+' 不会自动重试。');controls();}
+});
 function controls(){
+ seasonButton.disabled=!ready||busy||checking||!!operation||selectedPaths.length>1;
  submitButton.disabled=!ready||busy;
  getElement('siBrowseOpen').disabled=!ready||busy;getElement('path').disabled=busy;getElement('siSettingsOpen').disabled=!ready;
  resumeButton.hidden=!operation&&ready;
@@ -206,7 +268,7 @@ async function checkReady(prefix=''){
  if(checking)return false;checking=true;ready=false;controls();
  try{const health=await api('ScopedImport/Libraries');
   libraries=health.Libraries||[];matchLibrary();
-  if(health.Ready!==true){output.textContent=prefix+'追加保护未启用；仅支持 Jellyfin 10.11.11 原版存储服务。新任务入口保持关闭。';return false;}
+  if(health.Ready!==true){output.textContent=prefix+'追加保护未启用，请检查 Jellyfin 版本、插件构建和仓储服务。新任务入口保持关闭。';return false;}
   ready=true;return true;
  }catch(error){onAuthError(error);output.textContent=prefix+'就绪检查失败：'+errorText(error);return false;}
  finally{checking=false;controls();}
@@ -215,7 +277,7 @@ async function initialize(){
  if(polling||checking||(busy&&!operation))return false;
  if(!await checkReady())return false;
  if(!trackingLoaded)loadTracking();
- if(legacy)legacyNotice();else if(operation)await poll();else output.textContent='已就绪。请选择或输入新增影视路径。';
+ if(legacy)legacyNotice();else if(operation)await poll();else output.textContent='已就绪。请选择或输入影视路径。';
  controls();return true;
 }
 async function poll(){
@@ -223,15 +285,19 @@ async function poll(){
  const queried=operation;polling=true;missing=false;clearTimeout(timer);controls();
  try{const s=await api('ScopedImport/Operations/'+encodeURIComponent(queried));if(operation!==queried)return;
   const message=s.Message.replace(/^0\.1 版暂不支持 ISO\/光盘目录或链接媒体，未创建任何条目$/, '暂不支持 ISO、光盘或链接媒体，请选择普通视频目录。');
-  output.textContent=message+'\n新增 '+s.Created.length+' 项，跳过 '+s.Skipped.length+' 项'
+  const refreshing=s.Action==='SeasonRefresh',updated=s.Updated||[];
+  output.textContent=message+(refreshing?'\n已检查 '+s.Processed+'/'+s.Total+' 项，更新 '+updated.length+' 项，跳过 '+s.Skipped.length+' 项，取得图片 '+updated.reduce((n,x)=>n+x.Images.length,0)+' 张'
+   :'\n新增 '+s.Created.length+' 项，跳过 '+s.Skipped.length+' 项')
+   +(s.Warnings?.length?'\n'+s.Warnings[0]+(s.Warnings.length>1?'（共 '+s.Warnings.length+' 条提示，见详情）':''):'')
    +(s.MetadataProviders?.length?'\n元数据：'+[...new Set(s.MetadataProviders.map(x=>providerLabels[x.Outcome]||x.Outcome))].join('、'):'')
    +(s.NativeRefresh?.length?'\n原生图片刷新返回 '+s.NativeRefresh.filter(x=>x.Outcome==='Returned').length+' 项，失败 '+s.NativeRefresh.filter(x=>x.Outcome==='Failed').length+' 项；主图已登记 '+s.NativeRefresh.filter(x=>x.HasPrimaryImage).length+' 项':'');
   getElement('siDetails').hidden=false;
-  getElement('siLog').textContent=['操作编号：'+queried,...s.Created.map(x=>x.Type+'：'+x.Name),...s.Warnings,
-   ...(s.MetadataProviders||[]).map(x=>x.Type+' / '+x.Provider+'：'+(providerLabels[x.Outcome]||x.Outcome)),
-   '枚举目录：',...(s.EnumeratedDirectories||[]),'读取文件：',...(s.ReadFiles||[])].join('\n');
-  renderMovies(s.Movies);
-  if(['Completed','Rejected','Partial'].includes(s.State)){removeTracking();busy=false;operation=null;if(batchIndex>=0&&batchIndex<batch.length){const item=batch[batchIndex];item.done=true;item.state=s.State==='Completed'?'成功':s.State==='Partial'?'部分完成':'失败';item.detail=output.textContent+'\n'+getElement('siLog').textContent+'\n'+JSON.stringify(s,null,2);renderQueue();busy=true;setTimeout(nextBatch,0);}}else{busy=true;timer=setTimeout(poll,2000);}
+  getElement('siLog').textContent=['操作编号：'+queried,...s.Created.map(x=>x.Type+'：'+x.Name),...updated.map(x=>x.Label+' · '+x.Name+'　文字 '+x.Fields.length+' 项，图片 '+x.Images.length+' 张'+(x.Images.length?'（'+x.Images.join('、')+'）':'')),...s.Warnings,
+   ...(s.MetadataProviders||[]).map(x=>x.Type+' / '+x.Provider+'：'+(providerLabels[x.Outcome]||x.Outcome)+(x.Language?'（'+x.Language+'）':'')),
+   ...(refreshing?[]:['枚举目录：',...(s.EnumeratedDirectories||[]),'读取文件：',...(s.ReadFiles||[])])].join('\n');
+  const finished=['Completed','Rejected','Partial'].includes(s.State);
+  if(finished)renderMovies(s.Movies,s.Seasons);
+  if(finished){removeTracking();busy=false;operation=null;if(batchIndex>=0&&batchIndex<batch.length){const item=batch[batchIndex];item.done=true;item.state=s.State==='Completed'?'成功':s.State==='Partial'?'部分完成':'失败';item.detail=output.textContent+'\n'+getElement('siLog').textContent+'\n'+JSON.stringify(s,null,2);renderQueue();busy=true;setTimeout(nextBatch,0);}}else{busy=true;timer=setTimeout(poll,2000);}
  }catch(error){if(operation!==queried)return;missing=error.kind==='OperationNotFound';busy=true;
   if(missing)renderMovies([]);onAuthError(error);output.textContent=errorText(error)+'\n操作编号：'+queried;
  }finally{polling=false;controls();}
@@ -241,7 +307,7 @@ resumeButton.addEventListener('click',async()=>{
  if(!ready&&!await checkReady())return;
  if(!trackingLoaded)loadTracking();
  if(legacy){removeTracking();legacy=false;saveTracking();}
- if(operation)await poll();else{output.textContent='已就绪。请选择或输入新增影视路径。';controls();}
+ if(operation)await poll();else{output.textContent='已就绪。请选择或输入影视路径。';controls();}
 });
 forgetButton.addEventListener('click',async()=>{
  if(polling||checking||!operation||(!missing&&!legacy))return;

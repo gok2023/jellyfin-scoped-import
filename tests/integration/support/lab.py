@@ -17,6 +17,7 @@ PROJECT = Path(__file__).resolve().parents[3]
 LAB = PROJECT / '.local' / 'integration-host'
 ROOT = LAB
 BASE = 'http://127.0.0.1:18096'
+VERSION = os.environ.get('SCOPEDIMPORT_LAB_VERSION', '10.11.11')
 TOKEN = None
 _VERIFIED = False
 _MARKER = None
@@ -57,7 +58,7 @@ def _local_gate():
     _inside(LAB)
     try:
         marker = json.loads(_inside(LAB / 'isolation.json').read_text(encoding='utf-8'))
-        if marker.get('kind') != 'ScopedImport-disposable-host-v1' or marker.get('version') != '10.11.11':
+        if VERSION not in ('10.11.11', '12.4.0') or marker.get('kind') != 'ScopedImport-disposable-host-v1' or marker.get('version') != VERSION:
             raise IsolationError('Invalid disposable host marker')
         if not re.fullmatch(r'[0-9a-f]{32}', marker.get('server_id', '')):
             raise IsolationError('Invalid test server identity')
@@ -105,9 +106,9 @@ def _request(method, route, body=None, token=None):
         raise IsolationError('Invalid API route')
     if route.split('?')[0] in ('/Library/Refresh', '/System/Shutdown', '/System/Restart') or route.startswith(('/LabAppendProbe', '/TargetedImport', '/Startup')):
         raise IsolationError('Lifecycle, baseline scanning and obsolete probe APIs are forbidden')
-    headers = {'Content-Type': 'application/json', 'Authorization': 'MediaBrowser Client="ScopedImportTests", Device="DisposableHost", DeviceId="scoped-import-tests", Version="0.2.0.2"'}
+    headers = {'Content-Type': 'application/json', 'Authorization': 'MediaBrowser Client="ScopedImportTests", Device="DisposableHost", DeviceId="scoped-import-tests", Version="0.2.0.4"'}
     if token:
-        headers['X-Emby-Token'] = token
+        headers['Authorization'] += ', Token="' + token + '"'
     request = urllib.request.Request(BASE + route, headers=headers, method=method, data=None if body is None else json.dumps(body).encode())
     try:
         response = OPENER.open(request, timeout=30)
@@ -145,7 +146,7 @@ def connect():
     marker = _local_gate()
     _process_gate(marker)
     code, public = _request('GET', '/System/Info/Public')
-    if code != 200 or not isinstance(public, dict) or public.get('Id') != marker['server_id'] or public.get('Version') != '10.11.11' or public.get('ServerName') != 'SCOPEDIMPORT-DISPOSABLE-TEST':
+    if code != 200 or not isinstance(public, dict) or public.get('Id') != marker['server_id'] or public.get('Version') != VERSION or public.get('ServerName') != 'SCOPEDIMPORT-DISPOSABLE-TEST':
         raise IsolationError('Public test server identity failed; credentials were not sent')
     try:
         credentials = json.loads(_inside(LAB / 'test-credentials.json').read_text(encoding='utf-8'))
@@ -154,7 +155,7 @@ def connect():
             raise IsolationError('Disposable administrator authentication failed')
         token = login['AccessToken']
         code, system = _request('GET', '/System/Info', token=token)
-        if code != 200 or system['Id'] != marker['server_id'] or system['Version'] != '10.11.11' or system['ServerName'] != 'SCOPEDIMPORT-DISPOSABLE-TEST':
+        if code != 200 or system['Id'] != marker['server_id'] or system['Version'] != VERSION or system['ServerName'] != 'SCOPEDIMPORT-DISPOSABLE-TEST':
             raise IsolationError('Authenticated test identity failed')
         for key, name in (('CachePath', 'cache'), ('LogPath', 'logs'), ('ProgramDataPath', 'data')):
             if Path(system[key]).resolve() != (LAB / name).resolve():

@@ -84,7 +84,7 @@ public class RepositoryGuard : DispatchProxy
     }
     private sealed class Scope : IDisposable { public void Dispose() => Permitted.Value = null; }
 
-    private sealed record Identity(Type Type, string? Path, Guid ParentId, Guid OwnerId, Guid SeriesId, Guid SeasonId, int? Number, int? ParentNumber)
+    internal sealed record Identity(Type Type, string? Path, Guid ParentId, Guid OwnerId, Guid SeriesId, Guid SeasonId, int? Number, int? ParentNumber)
     {
         public static Identity Of(BaseItem item) => new(item.GetType(), item.Path, item.ParentId, item.OwnerId,
             item is Season season ? season.SeriesId : (item as Episode)?.SeriesId ?? Guid.Empty,
@@ -99,6 +99,40 @@ public class RepositoryGuard : DispatchProxy
         return new UpdateScope();
     }
     private sealed class UpdateScope : IDisposable { public void Dispose() => Updating.Value = null; }
+
+    // A confirmed re-scrape is separate from the new-item scope. No provider, native
+    // refresh, metadata saver or await runs with permission to update an existing row.
+    internal sealed record SeasonTarget(Guid Id, Identity Identity, DateTime Saved, bool Locked, bool Virtual,
+        string Fields, string? Key, string? SeriesKey, string ProviderIds)
+    {
+        internal static SeasonTarget Of(BaseItem item) => new(item.Id, Identity.Of(item), item.DateLastSaved,
+            item.IsLocked, item.IsVirtualItem, string.Join(",", item.LockedFields.Order()),
+            item.GetPresentationUniqueKey(), item is Season s ? s.SeriesPresentationUniqueKey : (item as Episode)?.SeriesPresentationUniqueKey,
+            System.Text.Json.JsonSerializer.Serialize(item.ProviderIds.OrderBy(p => p.Key, StringComparer.Ordinal)));
+    }
+
+    private sealed record SeasonWrite(SeasonTarget Before, BaseItem Item);
+    private static readonly AsyncLocal<SeasonWrite?> Replacing = new();
+
+    internal static void SaveSeasonItem(SeasonTarget before, BaseItem item,
+#if JELLYFIN12
+        IItemPersistenceService writer,
+#else
+        IItemRepository writer,
+#endif
+        CancellationToken ct)
+    {
+        if (writer is not RepositoryGuard || !Monitor.IsEntered(SaveGate) || Replacing.Value is not null
+            || Updating.Value is not null || Permitted.Value is not null || ReadOnly.Value
+            || before.Locked || before.Virtual || before.Id == Guid.Empty || string.IsNullOrEmpty(before.Identity.Path)
+            || before.Identity.OwnerId != Guid.Empty || before.Identity.SeriesId == Guid.Empty
+            || !(item is Season && before.Identity.ParentId == before.Identity.SeriesId
+                || item is Episode && before.Identity.SeasonId != Guid.Empty && before.Identity.ParentId == before.Identity.SeasonId))
+            throw new RepositoryProtectionException("单季重刮的写入目标或保护状态异常");
+        Replacing.Value = new(before, item);
+        try { writer.SaveItems([item], ct); }
+        finally { Replacing.Value = null; }
+    }
 
     internal static void CheckSiblingEpisodes(IItemRepository repository, Episode episode)
     {
@@ -134,6 +168,28 @@ public class RepositoryGuard : DispatchProxy
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
         ArgumentNullException.ThrowIfNull(method);
+        if (Replacing.Value is { } write)
+        {
+            if (method.Name == "SaveItems")
+            {
+                lock (SaveGate)
+                {
+                    var items = (IReadOnlyList<BaseItem>)args![0]!;
+                    if (items.Count != 1 || !ReferenceEquals(items[0], write.Item)
+                        || (SeasonTarget.Of(write.Item) with { Saved = write.Before.Saved }) != write.Before
+                        || Repository.RetrieveItem(write.Before.Id) is not { } stored || SeasonTarget.Of(stored) != write.Before)
+                        throw new RepositoryProtectionException("单季重刮保存前条目身份、锁定字段或版本已变化，已停止");
+                    var result = Forward(method, args);
+                    AuditEntries.Enqueue(new { Sequence = ++sequence, Method = method.Name, SeasonRefresh = true,
+                        Ids = new[] { write.Before.Id }, Utc = DateTime.UtcNow });
+                    while (AuditEntries.Count > 2000) AuditEntries.Dequeue();
+                    return result;
+                }
+            }
+            if (!(method.Name.StartsWith("Get", StringComparison.Ordinal) || method.Name.StartsWith("Retrieve", StringComparison.Ordinal)
+                || method.Name == "ItemExistsAsync"))
+                throw new RepositoryProtectionException("单季重刮禁止额外写入：" + method.Name);
+        }
         if (Updating.Value is { } updates)
         {
             if (method.Name is "SaveItems" or "SaveImages" or "SaveImagesAsync")

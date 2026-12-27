@@ -52,6 +52,7 @@ Task TestRepositoryDelete()
     return Task.CompletedTask;
 }
 await TestRepositoryDelete();
+await SeasonChecks.Run();
 await Test("native folder picker resolves configured locations, validates results and serializes STA requests", async () =>
 {
     if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();

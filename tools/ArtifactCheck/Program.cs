@@ -10,7 +10,9 @@ var reader = pe.GetMetadataReader();
 var assembly = reader.GetAssemblyDefinition();
 var name = reader.GetString(assembly.Name);
 var version = assembly.Version.ToString();
+var fileVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.GetFullPath(args[0])).FileVersion;
 if (args.Length >= 2 && version != args[1]) throw new InvalidDataException("Assembly version mismatch");
+if (name == "ScopedImport" && fileVersion != version) throw new InvalidDataException("File version mismatch");
 var resources = reader.ManifestResources.Select(h => reader.GetString(reader.GetManifestResource(h).Name)).Order().ToArray();
 if (name == "ScopedImport" && !resources.SequenceEqual(new[] { "ScopedImport.app.html", "ScopedImport.import.html" }))
     throw new InvalidDataException("Embedded pages are missing or renamed");
@@ -24,5 +26,5 @@ var debugPaths = pe.ReadDebugDirectory().Where(d => d.Type == DebugDirectoryEntr
     .Select(d => pe.ReadCodeViewDebugDirectoryData(d).Path).ToArray();
 if (debugPaths.Any(p => System.Text.RegularExpressions.Regex.IsMatch(p, @"^[A-Za-z]:[\\/]|^\\\\")))
     throw new InvalidDataException("Private absolute path in PE debug metadata; configure PathMap");
-Console.WriteLine(JsonSerializer.Serialize(new { name, version, resources, references, debugPaths,
+Console.WriteLine(JsonSerializer.Serialize(new { name, version, fileVersion, resources, references, debugPaths,
     sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(args[0]))).ToLowerInvariant() }));

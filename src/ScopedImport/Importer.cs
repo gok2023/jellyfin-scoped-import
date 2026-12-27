@@ -19,9 +19,10 @@ using MediaBrowser.Model.MediaInfo;
 
 namespace ScopedImport;
 
-public sealed class Operation(Guid id)
+public sealed class Operation(Guid id, string action = "Import")
 {
     public Guid Id { get; } = id;
+    public string Action { get; } = action;
     public string State { get; set; } = "Queued";
     public string Message { get; set; } = "等待处理";
     public List<object> Created { get; } = [];
@@ -32,21 +33,27 @@ public sealed class Operation(Guid id)
     public List<ProviderAttempt> MetadataProviders { get; } = [];
     public List<object> Movies { get; } = [];
     public List<object> NativeRefresh { get; } = [];
+    public List<object> Updated { get; } = [];
+    public List<SeasonLink> Seasons { get; } = [];
+    public int Total { get; set; }
+    public int Processed { get; set; }
     internal Dictionary<string, XDocument?> NfoDocuments { get; } = new(StringComparer.OrdinalIgnoreCase);
     internal bool Finished { get; set; }
 
 }
 
-public sealed record ProviderAttempt(Guid ItemId, string Type, string Provider, string Outcome);
+public sealed record ProviderAttempt(Guid ItemId, string Type, string Provider, string Outcome, string? Language = null);
+public sealed record SeasonLink(Guid ItemId, string Name);
 
 internal sealed record Pending(BaseItem Item, Folder Parent, string? Nfo, string? Cover, Series? Series, Season? Season);
 
-public sealed class Importer(ILibraryManager library, IItemRepository repository, IProviderManager providers,
+public sealed partial class Importer(ILibraryManager library, IItemRepository repository, IProviderManager providers,
     IMediaEncoder encoder, IMediaStreamRepository streams, Emby.Naming.Common.NamingOptions naming,
 #if JELLYFIN12
     IItemPersistenceService persistence,
 #endif
-    MediaBrowser.Controller.Configuration.IServerConfigurationManager configuration)
+    MediaBrowser.Controller.Configuration.IServerConfigurationManager configuration,
+    MediaBrowser.Controller.Drawing.IImageProcessor? imageProcessor = null)
 {
     private readonly ConcurrentDictionary<Guid, Operation> operations = new();
     private readonly SemaphoreSlim gate = new(1);
@@ -54,19 +61,21 @@ public sealed class Importer(ILibraryManager library, IItemRepository repository
     private static bool Below(string path, string root) => path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-    public object Start(ImportRequest request)
+    public object Start(ImportRequest request) => Enqueue("Import", op => Run(request, op));
+
+    private object Enqueue(string action, Func<Operation, Task> execute)
     {
         if (!gate.Wait(0)) throw new InvalidOperationException("已有入库操作正在处理，请等待完成；无需重复提交。 ");
         if (operations.Count >= 50)
             foreach (var key in operations.Where(x => x.Value.State is "Completed" or "Rejected" or "Partial").Take(25).Select(x => x.Key)) operations.TryRemove(key, out _);
-        var op = new Operation(Guid.NewGuid());
+        var op = new Operation(Guid.NewGuid(), action);
         operations[op.Id] = op;
         _ = Task.Run(async () =>
         {
-            try { await Run(request, op); }
+            try { await execute(op); }
             catch (Exception ex)
             {
-                lock (op) { op.State = op.Created.Count == 0 ? "Rejected" : "Partial"; op.Message = ex.Message; }
+                lock (op) { op.State = op.Created.Count + op.Updated.Count == 0 ? "Rejected" : "Partial"; op.Message = ex.Message; }
             }
             finally { lock (op) { op.NfoDocuments.Clear(); gate.Release(); op.Finished = true; } }
         });
@@ -76,6 +85,7 @@ public sealed class Importer(ILibraryManager library, IItemRepository repository
     {
         if (!operations.TryGetValue(id, out var op)) return null;
         lock (op) return new { op.Id, State = !op.Finished && op.State is ("Completed" or "Rejected" or "Partial") ? "Finishing" : op.State, op.Message, Created = op.Created.ToArray(), Skipped = op.Skipped.ToArray(),
+            op.Action, op.Total, op.Processed, Updated = op.Updated.ToArray(), Seasons = op.Seasons.ToArray(),
             EnumeratedDirectories = op.EnumeratedDirectories.ToArray(), ReadFiles = op.ReadFiles.ToArray(), Warnings = op.Warnings.ToArray(), MetadataProviders = op.MetadataProviders.ToArray(), Movies = op.Movies.ToArray(), NativeRefresh = op.NativeRefresh.ToArray() };
     }
     private static void State(Operation op, string state, string message) { lock (op) { op.State = state; op.Message = message; } }
@@ -88,10 +98,8 @@ public sealed class Importer(ILibraryManager library, IItemRepository repository
         return File.GetAttributes(full);
     }
 
-    private async Task Run(ImportRequest request, Operation op)
+    private (string Target, VirtualFolderInfo Library, string Root, string Kind, Folder PhysicalRoot) ResolveTarget(ImportRequest request)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(15));
-        var ct = deadline.Token;
         if (repository is not RepositoryGuard
 #if JELLYFIN12
             || persistence is not RepositoryGuard
@@ -117,6 +125,14 @@ public sealed class Importer(ILibraryManager library, IItemRepository repository
         if (library.GetItemById(Guid.Parse(folder.ItemId)) is not CollectionFolder collection
             || !collection.PhysicalFolderIds.Contains(physicalRoot.Id)) throw new IOException("媒体库物理目录映射尚未建立，已停止");
         Check(target);
+        return (target, folder, root, kind, physicalRoot);
+    }
+
+    private async Task Run(ImportRequest request, Operation op)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+        var ct = deadline.Token;
+        var (target, folder, root, kind, physicalRoot) = ResolveTarget(request);
         State(op, "Planning", "检查目标子树与已有条目");
         var files = new List<string>();
         var inventory = new ResolutionDirectory();
@@ -158,7 +174,7 @@ public sealed class Importer(ILibraryManager library, IItemRepository repository
                 inventory.Add(path, false);
             }
         }
-        if (files.Concat(Directory.Exists(target) ? [] : inventory.GetFilePaths(Path.GetDirectoryName(target)!)).Any(f => Path.GetExtension(f).ToLowerInvariant() is ".strm" or ".lnk" or ".mblink" or ".iso" or ".img" or ".vob"))
+        if (files.Concat(Directory.Exists(target) ? [] : inventory.GetFilePaths(Path.GetDirectoryName(target)!)).Any(UnsupportedMedia))
             throw new IOException("0.1 版暂不支持 ISO/光盘目录或链接媒体，未创建任何条目");
         var videos = files.Where(f => Emby.Naming.Video.VideoResolver.IsVideoFile(f, naming)).ToArray();
         if (videos.Length == 0) throw new IOException("目标内没有支持的视频文件");
@@ -440,6 +456,11 @@ public sealed class Importer(ILibraryManager library, IItemRepository repository
                     }
                 }
             }
+        }
+        lock (op)
+        {
+            foreach (var season in pending.Select(p => p.Item as Season ?? p.Season).OfType<Season>().DistinctBy(s => s.Id))
+                op.Seasons.Add(LinkToSeason(season));
         }
         foreach (var series in planned.Values.OfType<Series>())
             DiagnoseSeasonVisibility(series, planned.Values.OfType<Episode>().ToArray(), op);
@@ -727,24 +748,42 @@ public sealed class Importer(ILibraryManager library, IItemRepository repository
         return !string.IsNullOrWhiteSpace(title);
     }
 
-    private async Task<string> FetchMetadata(Pending entry, LibraryOptions options, Operation op, CancellationToken ct, bool localTitle)
+    private static bool UnsupportedMedia(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".strm" or ".lnk" or ".mblink" or ".iso" or ".img" or ".vob";
+
+    private async Task<BaseItem?> LookupMetadata(BaseItem item, Series? series, Season? season,
+        LibraryOptions options, string? language, string? country, Operation op, CancellationToken ct)
     {
-        var item = entry.Item;
         ItemLookupInfo info = item switch { Movie => new MovieInfo(), Series => new SeriesInfo(), Season => new SeasonInfo(), _ => new EpisodeInfo() };
-        info.Name = item.Name; info.Path = item.Path; info.ProviderIds = new(item.ProviderIds); info.Year = item.ProductionYear;
-        info.MetadataLanguage = options.PreferredMetadataLanguage ?? configuration.Configuration.PreferredMetadataLanguage;
-        info.MetadataCountryCode = options.MetadataCountryCode ?? configuration.Configuration.MetadataCountryCode;
+        info.Name = item.Name; info.Path = item.Path; info.ProviderIds = new(item.ProviderIds, StringComparer.OrdinalIgnoreCase); info.Year = item.ProductionYear;
+        info.MetadataLanguage = language;
+        info.MetadataCountryCode = country;
         info.IndexNumber = item.IndexNumber; info.ParentIndexNumber = item.ParentIndexNumber;
-        if (info is SeasonInfo si) { si.SeriesProviderIds = new(entry.Series!.ProviderIds); si.SeriesDisplayOrder = entry.Series.DisplayOrder; }
-        if (info is EpisodeInfo ei) { ei.SeriesProviderIds = new(entry.Series!.ProviderIds); if (entry.Season is { } season) ei.SeasonProviderIds = new(season.ProviderIds); ei.SeriesDisplayOrder = entry.Series.DisplayOrder; }
-        var before = op.MetadataProviders.Count;
-        BaseItem? remote = item switch
+        if (info is SeasonInfo si) { si.SeriesProviderIds = new(series!.ProviderIds, StringComparer.OrdinalIgnoreCase); si.SeriesDisplayOrder = series.DisplayOrder; }
+        if (info is EpisodeInfo ei)
+        {
+            ei.SeriesProviderIds = new(series!.ProviderIds, StringComparer.OrdinalIgnoreCase);
+            if (season is not null) ei.SeasonProviderIds = new(season.ProviderIds, StringComparer.OrdinalIgnoreCase);
+            ei.SeriesDisplayOrder = series.DisplayOrder;
+        }
+        return item switch
         {
             Movie m => await Get(m, (MovieInfo)info, options, op, ct),
             Series s => await Get(s, (SeriesInfo)info, options, op, ct),
             Season s => await Get(s, (SeasonInfo)info, options, op, ct),
             Episode e => await Get(e, (EpisodeInfo)info, options, op, ct), _ => null
         };
+    }
+
+    private async Task<string> FetchMetadata(Pending entry, LibraryOptions options, Operation op, CancellationToken ct, bool localTitle)
+    {
+        var item = entry.Item;
+        var before = op.MetadataProviders.Count;
+        var language = FirstSetting(item.PreferredMetadataLanguage, entry.Season?.PreferredMetadataLanguage, entry.Series?.PreferredMetadataLanguage,
+            options.PreferredMetadataLanguage, configuration.Configuration.PreferredMetadataLanguage);
+        var country = FirstSetting(item.PreferredMetadataCountryCode, entry.Season?.PreferredMetadataCountryCode, entry.Series?.PreferredMetadataCountryCode,
+            options.MetadataCountryCode, configuration.Configuration.MetadataCountryCode);
+        var remote = await LookupMetadata(item, entry.Series, entry.Season, options, language, country, op, ct);
         if (remote is null)
         {
             lock (op) op.Warnings.Add("未获取远程元数据，请手动识别：" + item.Name);
@@ -760,6 +799,8 @@ public sealed class Importer(ILibraryManager library, IItemRepository repository
         item.CommunityRating ??= remote.CommunityRating; item.OriginalTitle ??= remote.OriginalTitle;
         item.Genres = remote.Genres; item.Studios = remote.Studios;
         foreach (var id in remote.ProviderIds) item.ProviderIds.TryAdd(id.Key, id.Value);
+        if (item is Season or Episode && IsChinese(language) && (!HasChineseText(item.Name) || !HasChineseText(item.Overview)))
+            lock (op) op.Warnings.Add("标题或简介缺少中文，可在补齐翻译后使用单季重刮：" + item.Name);
         return "FetchedFields";
     }
     private async Task<BaseItem?> Get<T, TInfo>(T item, TInfo info, LibraryOptions options, Operation op, CancellationToken ct)
@@ -768,43 +809,77 @@ public sealed class Importer(ILibraryManager library, IItemRepository repository
         T? merged = null;
         // Jellyfin selects enabled providers and applies each library/type's order.
         // Only request returned metadata; never execute full metadata services.
+        using var readOnly = RepositoryGuard.ReadOnlyScope();
         var selected = providers.GetMetadataProviders<T>(item, options).OfType<IRemoteMetadataProvider<T, TInfo>>().ToArray();
         foreach (var provider in selected)
         {
             ct.ThrowIfCancellationRequested();
             string outcome;
+            string? language = null;
             try
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(30));
-                using var readOnly = RepositoryGuard.ReadOnlyScope();
                 // Do not abandon a provider task: an uncooperative provider must
                 // not overlap the next provider or keep running after item creation.
                 var result = await provider.GetMetadata(info, timeout.Token);
                 timeout.Token.ThrowIfCancellationRequested();
+                language = result.ResultLanguage;
                 outcome = result.HasMetadata && result.Item is not null ? "Metadata" : "NoMetadata";
                 if (result.HasMetadata && result.Item is { } data)
                 {
-                    merged ??= new T();
-                    MergeMissing(merged, data);
-                    foreach (var id in merged.ProviderIds) info.ProviderIds.TryAdd(id.Key, id.Value);
+                    if (op.Action == "SeasonRefresh" && !MatchesLookup(item, data))
+                    {
+                        outcome = "Conflict";
+                        lock (op) op.Warnings.Add($"{provider.Name} 返回的编号或外部 ID 不一致，已忽略该来源：{item.Name}");
+                    }
+                    else
+                    {
+                        merged ??= new T();
+                        MergeMissing(merged, data, item is Season or Episode && IsChinese(info.MetadataLanguage));
+                        foreach (var id in merged.ProviderIds) info.ProviderIds.TryAdd(id.Key, id.Value);
+                    }
                 }
             }
-            catch (Exception ex) when (ex is not (OutOfMemoryException or UnauthorizedAccessException or System.Security.SecurityException
-                or RepositoryProtectionException or NfoSafetyException) && !ct.IsCancellationRequested)
+            catch (Exception ex) when (ProviderFailure(ex, ct))
             {
                 outcome = ex is OperationCanceledException or TimeoutException ? "Timeout" : "Error";
                 lock (op) op.Warnings.Add(provider.Name + " 未完成：" + item.Name + "（" + ex.GetType().Name + "）；继续下一提供器。");
             }
-            lock (op) op.MetadataProviders.Add(new ProviderAttempt(item.Id, typeof(T).Name, provider.Name, outcome));
+            lock (op) op.MetadataProviders.Add(new ProviderAttempt(item.Id, typeof(T).Name, provider.Name, outcome, language));
         }
         return merged;
     }
 
-    private static void MergeMissing(BaseItem target, BaseItem source)
+    private static string? FirstSetting(params string?[] settings) => settings.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+    private static bool IsChinese(string? language) => string.Equals(language?.Split('-', '_')[0], "zh", StringComparison.OrdinalIgnoreCase);
+
+    // AniDB may return English without reporting a result language. Rank the actual
+    // title and synopsis separately. Never apply this heuristic to original titles.
+    internal static bool HasChineseText(string? value) => !string.IsNullOrWhiteSpace(value)
+        && Regex.IsMatch(value, @"[\u3400-\u9fff]") && !Regex.IsMatch(value, @"[\u3040-\u30ff\uac00-\ud7af]");
+
+    private static bool MatchesLookup(BaseItem item, BaseItem data) =>
+        (data.IndexNumber is null || data.IndexNumber == item.IndexNumber)
+        && (data.ParentIndexNumber is null || data.ParentIndexNumber == item.ParentIndexNumber)
+        && !data.ProviderIds.Any(p => !string.IsNullOrWhiteSpace(p.Value)
+            && item.ProviderIds.TryGetValue(p.Key, out var existing) && !string.IsNullOrWhiteSpace(existing) && !Same(p.Value, existing));
+
+    private static void MergeMissing(BaseItem target, BaseItem source, bool preferChinese)
     {
-        if (string.IsNullOrWhiteSpace(target.Name)) target.Name = source.Name;
-        if (string.IsNullOrWhiteSpace(target.Overview)) target.Overview = source.Overview;
+        bool Prefer(string? current, string? next) => string.IsNullOrWhiteSpace(current)
+            || (preferChinese && !HasChineseText(current) && HasChineseText(next));
+        if (Prefer(target.Name, source.Name)) target.Name = source.Name;
+        if (Prefer(target.Overview, source.Overview)) target.Overview = source.Overview;
+        if (Prefer(target.Tagline, source.Tagline)) target.Tagline = source.Tagline;
+        if (string.IsNullOrWhiteSpace(target.HomePageUrl)) target.HomePageUrl = source.HomePageUrl;
+        target.EndDate ??= source.EndDate;
+        target.CriticRating ??= source.CriticRating;
+#if JELLYFIN12
+        target.OriginalLanguage ??= source.OriginalLanguage;
+#endif
+        if (target.Tags.Length == 0) target.Tags = source.Tags;
+        if (target.ProductionLocations.Length == 0) target.ProductionLocations = source.ProductionLocations;
         target.ProductionYear ??= source.ProductionYear; target.PremiereDate ??= source.PremiereDate;
         target.OfficialRating ??= source.OfficialRating; target.CommunityRating ??= source.CommunityRating;
         target.OriginalTitle ??= source.OriginalTitle;

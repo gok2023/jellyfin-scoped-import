@@ -4,7 +4,7 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
  const element=()=>({value:'',textContent:'',hidden:false,listeners:{},replaceChildren(){},appendChild(){},append(){},addEventListener(e,f){this.listeners[e]=f;}});
  const get=id=>nodes[id]??=(element());const page=element();page.querySelector=id=>get(id.slice(1));
  get('metadata').value=get('siMetadata').value='library';
- let js=fs.readFileSync('src/ScopedImport/'+file,'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
+ let js=fs.readFileSync(__dirname+'/../../src/ScopedImport/'+file,'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
  js=js.replace('controls();})();',`globalThis.test={start:async()=>{ready=true;trackingKey='test';selectedPaths=['A','B','C'];batch=selectedPaths.map(path=>({path,state:'等待',done:false}));batchIndex=-1;await nextBatch();},poll,items:()=>batch};controls();})();`);
  const response=route=>route.includes('Operations/')?{State:state,Message:'result',Created:[],Skipped:[],Warnings:[],Movies:[]}:{OperationId:'id'+calls.length};
  class XHR{open(method,url){this.url=url;}setRequestHeader(){}send(body){calls.push({url:this.url,body});this.status=200;this.responseText=JSON.stringify(response(this.url));this.onload();}}

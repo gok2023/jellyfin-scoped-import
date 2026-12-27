@@ -14,6 +14,8 @@ try {
     Invoke-Dotnet @('run','--project','tests/unit/NamingTests/NamingTests.csproj','-c','Release','--no-launch-profile')
     & node tests/ui/test-import.cjs
     if ($LASTEXITCODE -ne 0) { throw 'Import UI tests failed.' }
+    & node tests/ui/test-batch.cjs
+    if ($LASTEXITCODE -ne 0) { throw 'Batch UI tests failed.' }
     & node tests/ui/test-operation-recovery.cjs
     if ($LASTEXITCODE -ne 0) { throw 'Operation recovery UI tests failed.' }
     Invoke-Dotnet @('run','--project','tests/unit/ImportTests/ImportTests.csproj','-c','Release','--no-launch-profile')

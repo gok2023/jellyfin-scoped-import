@@ -16,7 +16,7 @@ public sealed class Plugin(IApplicationPaths paths, IXmlSerializer serializer)
 {
     public override string Name => "Scoped Import";
     public override Guid Id => new("347d2c09-78a1-4697-9c3d-e23566122144");
-    public override string Description => "按路径追加缺失电影和剧集，不使用媒体库扫描或祖先刷新。";
+    public override string Description => "按路径追加缺失电影和剧集，或确认后仅重刮已入库的一季。";
     public IEnumerable<PluginPageInfo> GetPages() => [new() { Name = "ScopedImport", DisplayName = "定向入库",
         EmbeddedResourcePath = "ScopedImport.import.html", EnableInMainMenu = true, MenuSection = "server", MenuIcon = "add_to_queue" }];
 }
@@ -43,7 +43,7 @@ public sealed class Controller(Importer importer, ILibraryManager library, IItem
 
     [HttpGet("Libraries")]
     public IActionResult Libraries() => Ok(new { Ready,
-        Version = "0.2.0.3", Libraries = library.GetVirtualFolders().Select(x => new { x.ItemId, x.Name, x.Locations, x.CollectionType }) });
+        Version = "0.2.0.4", Libraries = library.GetVirtualFolders().Select(x => new { x.ItemId, x.Name, x.Locations, x.CollectionType }) });
 
     [HttpPost("PickFolder"), ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public Task<IActionResult> PickFolder([FromBody] FolderPickRequest request, CancellationToken cancellationToken)
@@ -79,6 +79,28 @@ public sealed class Controller(Importer importer, ILibraryManager library, IItem
     {
         if (!Ready) return StatusCode(503, new { Message = "只追加保护未启用；请使用与当前 Jellyfin 版本匹配的构建及原版仓储服务。" });
         try { return Accepted(importer.Start(request)); }
+        catch (InvalidOperationException ex) { return Conflict(new { Message = ex.Message }); }
+    }
+
+    // Only an authenticated Jellyfin administrator may confirm their own short-lived preview.
+    private Guid Administrator => Guid.TryParse(User.FindFirst("Jellyfin-UserId")?.Value, out var user) ? user : Guid.Empty;
+
+    [HttpPost("Season/Preview"), ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public IActionResult PreviewSeason([FromBody] SeasonRequest request, CancellationToken cancellationToken)
+    {
+        if (!Ready) return StatusCode(503, new { Message = "仓储保护未启用，无法重刮。" });
+        if (Administrator == Guid.Empty) return Forbid();
+        try { return Ok(importer.PreviewSeason(request, Administrator, cancellationToken)); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
+        { return BadRequest(new { Message = ex.Message }); }
+    }
+
+    [HttpPost("Season/Refresh"), ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public IActionResult RefreshSeason([FromBody] SeasonConfirmation confirmation)
+    {
+        if (!Ready) return StatusCode(503, new { Message = "仓储保护未启用，无法重刮。" });
+        if (Administrator == Guid.Empty) return Forbid();
+        try { return Accepted(importer.RefreshSeason(confirmation.PreviewId, Administrator)); }
         catch (InvalidOperationException ex) { return Conflict(new { Message = ex.Message }); }
     }
 

@@ -33,7 +33,7 @@ try {
     New-Item -ItemType Directory -Path $stage | Out-Null
     Copy-Item -LiteralPath $dll -Destination (Join-Path $stage 'ScopedImport.dll')
     $meta = @{name='Scoped Import';guid=$pluginGuid;version=$version;targetAbi=$Lock.jellyfin.abi;
-        status='Active';autoUpdate=$false;assemblies=@('ScopedImport.dll');description='按路径追加缺失电影与剧集。'}
+        status='Active';autoUpdate=$false;assemblies=@('ScopedImport.dll');description='按路径追加缺失电影和剧集，或确认后仅重刮已入库的一季。'}
     $meta | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $stage 'meta.json') -Encoding utf8
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archivePath = Join-Path $run ('ScopedImport-' + $version + '-jf' + $Lock.jellyfin.version + '.zip')

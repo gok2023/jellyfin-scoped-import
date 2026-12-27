@@ -20,10 +20,11 @@ public abstract class Fixture : IRemoteMetadataProvider<Movie,MovieInfo>
         if(info.ProviderIds.ContainsKey("Lab-A"))result.ProviderIds["Lab-Forwarded"]="yes";
         return Task.FromResult(new MetadataResult<Movie>{HasMetadata=true,Item=result});
     }
-    protected static void EnsureLab(MovieInfo info)
+    protected static void EnsureLab(MovieInfo info) => VerifyPath(info.Path);
+    internal static void VerifyPath(string path)
     {
         var lab=Environment.GetEnvironmentVariable("JELLYFIN_TARGETED_LAB");
-        if(string.IsNullOrEmpty(lab)||!Path.GetFullPath(info.Path).StartsWith(Path.GetFullPath(Path.Combine(lab,"media"))+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Lab fixture only");
+        if(string.IsNullOrEmpty(lab)||!Path.GetFullPath(path).StartsWith(Path.GetFullPath(Path.Combine(lab,"media"))+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Lab fixture only");
     }
     public Task<IEnumerable<RemoteSearchResult>> GetSearchResults(MovieInfo i,CancellationToken t)=>Task.FromResult<IEnumerable<RemoteSearchResult>>([]);
     public Task<HttpResponseMessage> GetImageResponse(string url,CancellationToken t)=>throw new NotSupportedException();
@@ -31,7 +32,11 @@ public abstract class Fixture : IRemoteMetadataProvider<Movie,MovieInfo>
 public sealed class A : Fixture {public override string Name=>"Lab-A";}
 public sealed class B : Fixture {public override string Name=>"Lab-B";}
 public sealed class Failing : Fixture {public override string Name=>"Lab-Failure";public override Task<MetadataResult<Movie>> GetMetadata(MovieInfo i,CancellationToken c){EnsureLab(i);throw new IOException("Controlled provider failure");}}
+#if JELLYFIN12
+public sealed class Writer(IItemPersistenceService repository) : Fixture
+#else
 public sealed class Writer(IItemRepository repository) : Fixture
+#endif
 {
     public override string Name=>"Lab-BlockedWriter";
     public override Task<MetadataResult<Movie>> GetMetadata(MovieInfo i,CancellationToken c)

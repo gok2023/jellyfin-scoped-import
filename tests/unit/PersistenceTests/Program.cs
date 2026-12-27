@@ -4,7 +4,8 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Persistence;
 
-// In-memory objects only: no media fixtures, filesystem inventory, host or database.
+await SeasonChecks.Run();
+// The following proxy checks use in-memory objects only.
 var store = new Dictionary<Guid, BaseItem>();
 var parent = new Folder { Id = Guid.NewGuid() }; store[parent.Id] = parent;
 var fresh = new Movie { Id = Guid.NewGuid(), ParentId = parent.Id, Path = "C:/contract/new.mkv" };
